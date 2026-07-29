@@ -1,7 +1,9 @@
 # Image Vectorizer — Browser Edition
 
-Convert raster images (PNG, JPEG, WebP, GIF) into clean, editable SVG files.  
-**Runs entirely in your browser. Nothing is uploaded. No install required.**
+I was sick of the shitty ones on the internet that make you pay or upload your files, so I "made" my own. 
+
+This program allows you to convert raster images (PNG, JPEG, WebP, GIF) into clean, editable SVG files.  
+**This program runs entirely in your browser. Nothing is uploaded. No install required.**
 
 ## Live Demo
 
