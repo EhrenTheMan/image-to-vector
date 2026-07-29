@@ -13,7 +13,10 @@ self.onmessage = function (e) {
   }
 
   try {
-    const result = TracerCore.trace(data.gray, data.width, data.height, data.options, report);
+    const useColor = data.options && data.options.colorMode === "logo-color";
+    const result = useColor
+      ? TracerCore.traceColor(data.rgba, data.width, data.height, data.options, report)
+      : TracerCore.trace(data.gray, data.width, data.height, data.options, report);
 
     self.postMessage(
       {
@@ -23,6 +26,8 @@ self.onmessage = function (e) {
         segments: result.segments,
         componentCount: result.componentCount,
         contourCount: result.contourCount,
+        layerCount: result.layerCount || 0,
+        quantizedColors: result.quantizedColors || 0,
         threshold: result.threshold,
         foregroundDark: result.foregroundDark,
         stats: result.stats,

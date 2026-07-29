@@ -894,6 +894,349 @@
     return { svg: lines.join("\n") + "\n", paths: paths };
   }
 
+  function buildSvgColor(width, height, layers, opts) {
+    const sw = Number((width * opts.scale).toFixed(4));
+    const sh = Number((height * opts.scale).toFixed(4));
+
+    const lines = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' + sw + '" height="' + sh +
+        '" viewBox="0 0 ' + sw + " " + sh + '">' 
+    ];
+
+    if (opts.background && opts.background !== "none") {
+      lines.push('  <rect width="100%" height="100%" fill="' + opts.background + '"/>');
+    }
+
+    let paths = 0;
+    for (let i = 0; i < layers.length; i++) {
+      const layer = layers[i];
+      const datas = [];
+      for (let c = 0; c < layer.components.length; c++) {
+        for (let k = 0; k < layer.components[c].length; k++) {
+          const d = segmentsToPathData(layer.components[c][k], opts.scale, opts.precision);
+          if (d) datas.push(d);
+        }
+      }
+      if (datas.length === 0) continue;
+      lines.push('  <path fill="' + layer.fill + '" fill-rule="evenodd" d="' + datas.join(" ") + '"/>');
+      paths++;
+    }
+
+    lines.push("</svg>");
+    return { svg: lines.join("\n") + "\n", paths: paths };
+  }
+
+  // ----------------------------------------------- logo color quantization
+
+  function colorHex(r, g, b) {
+    function h(v) {
+      const s = v.toString(16);
+      return s.length === 1 ? "0" + s : s;
+    }
+    return "#" + h(r) + h(g) + h(b);
+  }
+
+  function quantizeLogoColors(rgba, width, height, maxColors) {
+    const n = width * height;
+    const alphaMin = 12;
+
+    const sample = [];
+    const stride = Math.max(1, Math.floor(Math.sqrt(n / 12000)));
+    for (let y = 0; y < height; y += stride) {
+      for (let x = 0; x < width; x += stride) {
+        const p = (y * width + x) * 4;
+        if (rgba[p + 3] < alphaMin) continue;
+        sample.push([rgba[p], rgba[p + 1], rgba[p + 2]]);
+      }
+    }
+    if (sample.length === 0) {
+      throw new Error("Image is fully transparent.");
+    }
+
+    let k = Math.max(2, Math.min(12, maxColors | 0));
+    if (sample.length < k) k = sample.length;
+
+    // Deterministic farthest-point seeding preserves distinct logo colors much
+    // better than sequential picks from scan order.
+    const centers = [];
+    const first = sample[Math.floor(sample.length / 2)];
+    centers.push([first[0], first[1], first[2]]);
+    while (centers.length < k) {
+      let bestIdx = 0;
+      let bestDist = -1;
+      for (let i = 0; i < sample.length; i++) {
+        const r = sample[i][0];
+        const g = sample[i][1];
+        const b = sample[i][2];
+        let nearest = Infinity;
+        for (let c = 0; c < centers.length; c++) {
+          const dr = r - centers[c][0];
+          const dg = g - centers[c][1];
+          const db = b - centers[c][2];
+          const d = dr * dr + dg * dg + db * db;
+          if (d < nearest) nearest = d;
+        }
+        if (nearest > bestDist) {
+          bestDist = nearest;
+          bestIdx = i;
+        }
+      }
+      const s = sample[bestIdx];
+      centers.push([s[0], s[1], s[2]]);
+    }
+
+    const assign = new Uint8Array(sample.length);
+    for (let it = 0; it < 8; it++) {
+      const sumR = new Float64Array(k);
+      const sumG = new Float64Array(k);
+      const sumB = new Float64Array(k);
+      const cnt = new Float64Array(k);
+
+      for (let i = 0; i < sample.length; i++) {
+        const r = sample[i][0];
+        const g = sample[i][1];
+        const b = sample[i][2];
+        let best = 0;
+        let bestD = Infinity;
+        for (let c = 0; c < k; c++) {
+          const dr = r - centers[c][0];
+          const dg = g - centers[c][1];
+          const db = b - centers[c][2];
+          const d = dr * dr + dg * dg + db * db;
+          if (d < bestD) {
+            bestD = d;
+            best = c;
+          }
+        }
+        assign[i] = best;
+        sumR[best] += r;
+        sumG[best] += g;
+        sumB[best] += b;
+        cnt[best] += 1;
+      }
+
+      for (let c = 0; c < k; c++) {
+        if (cnt[c] > 0) {
+          centers[c][0] = sumR[c] / cnt[c];
+          centers[c][1] = sumG[c] / cnt[c];
+          centers[c][2] = sumB[c] / cnt[c];
+        }
+      }
+    }
+
+    const labels = new Int16Array(n);
+    const counts = new Int32Array(k);
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      if (rgba[p + 3] < alphaMin) {
+        labels[i] = -1;
+        continue;
+      }
+
+      const r = rgba[p];
+      const g = rgba[p + 1];
+      const b = rgba[p + 2];
+      let best = 0;
+      let bestD = Infinity;
+      for (let c = 0; c < k; c++) {
+        const dr = r - centers[c][0];
+        const dg = g - centers[c][1];
+        const db = b - centers[c][2];
+        const d = dr * dr + dg * dg + db * db;
+        if (d < bestD) {
+          bestD = d;
+          best = c;
+        }
+      }
+      labels[i] = best;
+      counts[best]++;
+    }
+
+    return { labels: labels, centers: centers, counts: counts, k: k };
+  }
+
+  function pickBackgroundLabel(labels, counts, width, height) {
+    const border = new Int32Array(counts.length);
+
+    for (let x = 0; x < width; x++) {
+      const t = labels[x];
+      const b = labels[(height - 1) * width + x];
+      if (t >= 0) border[t]++;
+      if (b >= 0) border[b]++;
+    }
+    for (let y = 0; y < height; y++) {
+      const l = labels[y * width];
+      const r = labels[y * width + width - 1];
+      if (l >= 0) border[l]++;
+      if (r >= 0) border[r]++;
+    }
+
+    let best = -1;
+    let bestCount = -1;
+    for (let i = 0; i < border.length; i++) {
+      if (border[i] > bestCount) {
+        bestCount = border[i];
+        best = i;
+      }
+    }
+    if (best >= 0 && bestCount > 0) return best;
+
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] > bestCount) {
+        bestCount = counts[i];
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  function traceColor(rgba, width, height, options, onProgress) {
+    const opts = {};
+    for (var k in DEFAULTS) opts[k] = DEFAULTS[k];
+    for (var k2 in options || {}) if (options[k2] !== undefined) opts[k2] = options[k2];
+
+    const report = onProgress || function () {};
+    const colorCount = Math.max(2, Math.min(12, opts.colorCount | 0 || 3));
+    const colorMinArea = Math.max(1, opts.colorMinArea | 0 || 24);
+    const bgColorDistance = Math.max(0, Math.min(300, Number(opts.bgColorDistance) || 0));
+    const bgColorDistanceSq = bgColorDistance * bgColorDistance;
+    const colorDespeckle = Math.max(opts.despeckle | 0 || 1, colorMinArea);
+    const colorFillHoles = Math.max(opts.fillHoles | 0 || 1, Math.floor(colorMinArea / 2));
+
+    report("Quantizing colors", 0.05);
+    const q = quantizeLogoColors(rgba, width, height, colorCount);
+    const bg = pickBackgroundLabel(q.labels, q.counts, width, height);
+    const bgCenter = q.centers[bg];
+
+    const n = width * height;
+    const unionMask = new Uint8Array(n);
+    const layers = [];
+    let totalSegments = 0;
+    let totalContours = 0;
+    let totalComponents = 0;
+
+    const binaryGray = new Float32Array(n);
+
+    report("Tracing color layers", 0.2);
+    const workLabels = [];
+    for (let c = 0; c < q.k; c++) {
+      if (c === bg) continue;
+      if (q.counts[c] < colorMinArea) continue;
+
+       // Remove soft background-adjacent tones (typical JPEG/WebP shadows)
+       // when the user raises the background-distance slider.
+      if (bgColorDistanceSq > 0) {
+        const dr = q.centers[c][0] - bgCenter[0];
+        const dg = q.centers[c][1] - bgCenter[1];
+        const db = q.centers[c][2] - bgCenter[2];
+        if (dr * dr + dg * dg + db * db < bgColorDistanceSq) continue;
+      }
+
+      workLabels.push(c);
+    }
+    if (workLabels.length === 0) {
+      throw new Error("No color layers survived filtering. Increase color count or lower min color area.");
+    }
+
+    for (let wi = 0; wi < workLabels.length; wi++) {
+      const label = workLabels[wi];
+      const phase = wi / workLabels.length;
+      report("Layer " + (wi + 1) + "/" + workLabels.length, 0.2 + phase * 0.55);
+
+      const raw = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        if (q.labels[i] === label) raw[i] = 1;
+      }
+
+      const mask = cleanMask(raw, width, height, colorDespeckle, colorFillHoles);
+      let area = 0;
+      for (let i = 0; i < n; i++) {
+        if (mask[i]) {
+          unionMask[i] = 1;
+          area++;
+          binaryGray[i] = 0;
+        } else {
+          binaryGray[i] = 1;
+        }
+      }
+      if (area < colorMinArea) continue;
+
+      const cc = labelComponents(mask, width, height, 8);
+      totalComponents += cc.count;
+
+      const contours =
+        opts.traceMode === "subpixel"
+          ? traceContoursSubpixel(binaryGray, width, height, 0.5, true, cc.labels)
+          : traceContoursPixel(mask, cc.labels, width, height);
+      totalContours += contours.length;
+
+      const grouped = new Map();
+      for (let i = 0; i < contours.length; i++) {
+        let pts = dropCollinear(contours[i].points);
+        pts = rdpClosed(pts, opts.simplify);
+        if (pts.length < 3) continue;
+
+        const segs = fitClosedContour(pts, opts.curveError, opts.cornerThreshold, opts.curves);
+        if (segs.length === 0) continue;
+
+        const comp = contours[i].label;
+        if (!grouped.has(comp)) grouped.set(comp, []);
+        grouped.get(comp).push(segs);
+        totalSegments += segs.length;
+      }
+
+      const keys = Array.from(grouped.keys()).sort(function (a, b) { return a - b; });
+      const components = keys.map(function (key) { return grouped.get(key); });
+      if (components.length === 0) continue;
+
+      layers.push({
+        fill: colorHex(
+          Math.max(0, Math.min(255, Math.round(q.centers[label][0]))),
+          Math.max(0, Math.min(255, Math.round(q.centers[label][1]))),
+          Math.max(0, Math.min(255, Math.round(q.centers[label][2])))
+        ),
+        components: components,
+        area: area
+      });
+    }
+
+    if (layers.length === 0) {
+      throw new Error("No vectorizable color layers found. Try raising color count or lowering filters.");
+    }
+
+    // Paint larger areas first so smaller logo details sit on top.
+    layers.sort(function (a, b) { return b.area - a.area; });
+
+    report("Writing SVG", 0.82);
+    const built = buildSvgColor(width, height, layers, opts);
+
+    report("Verifying", 0.94);
+    const rendered = new Uint8Array(n);
+    for (let i = 0; i < layers.length; i++) {
+      const rr = rasterize(layers[i].components, width, height);
+      for (let p = 0; p < n; p++) if (rr[p]) rendered[p] = 1;
+    }
+    const stats = accuracyReport(unionMask, rendered);
+
+    report("Done", 1);
+
+    return {
+      svg: built.svg,
+      paths: built.paths,
+      segments: totalSegments,
+      componentCount: totalComponents,
+      contourCount: totalContours,
+      threshold: NaN,
+      foregroundDark: null,
+      mask: unionMask,
+      rendered: rendered,
+      stats: stats,
+      layerCount: layers.length,
+      quantizedColors: q.k
+    };
+  }
+
   // ----------------------------------------------------- verification pass
 
   function flattenSegments(segments, samples) {
@@ -1021,13 +1364,17 @@
   var DEFAULTS = {
     threshold: "auto",
     foreground: "auto",
+    colorMode: "mono",
+    colorCount: 3,
+    colorMinArea: 24,
+    bgColorDistance: 22,
     traceMode: "subpixel",
     despeckle: 8,
     fillHoles: 8,
     simplify: 0.35,
     curveError: 0.35,
     cornerThreshold: 55,
-    curves: true,
+    curves: false,
     scale: 1,
     precision: 2,
     fill: "#000000",
@@ -1142,6 +1489,7 @@
 
   root.TracerCore = {
     trace: trace,
+    traceColor: traceColor,
     otsuThreshold: otsuThreshold,
     DEFAULTS: DEFAULTS
   };

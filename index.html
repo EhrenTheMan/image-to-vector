@@ -308,6 +308,36 @@
     </div>
 
     <div class="group">
+      <h2>Color</h2>
+
+      <div class="field">
+        <label for="colormode">Vector mode</label>
+        <select id="colormode">
+          <option value="mono">Monochrome (single fill)</option>
+          <option value="logo-color">Logo color layers</option>
+        </select>
+      </div>
+
+      <div class="field" id="colorCountField" style="display:none;">
+        <label for="colorcount">Color layers <span class="val" id="colorcountVal">3</span></label>
+        <input type="range" id="colorcount" min="2" max="12" step="1" value="3">
+        <div class="hint">Small palette quantization for logos. Higher keeps more colors.</div>
+      </div>
+
+      <div class="field" id="colorAreaField" style="display:none;">
+        <label for="colorarea">Min color area <span class="val" id="colorareaVal">24</span></label>
+        <input type="range" id="colorarea" min="1" max="1000" step="1" value="24">
+        <div class="hint">Discard tiny color islands below this pixel area.</div>
+      </div>
+
+      <div class="field" id="bgDistField" style="display:none;">
+        <label for="bgdist">Remove near-bg colors <span class="val" id="bgdistVal">22</span></label>
+        <input type="range" id="bgdist" min="0" max="120" step="1" value="22">
+        <div class="hint">Higher removes gray shadows/halos close to the background color.</div>
+      </div>
+    </div>
+
+    <div class="group">
       <h2>Binarization</h2>
 
       <div class="field">
@@ -372,7 +402,7 @@
       </div>
 
       <div class="field">
-        <label class="check"><input type="checkbox" id="curves" checked> Fit B&eacute;zier curves</label>
+        <label class="check"><input type="checkbox" id="curves"> Fit B&eacute;zier curves</label>
         <div class="hint">Uncheck to emit straight polygons.</div>
       </div>
     </div>
@@ -458,6 +488,7 @@
 
   var state = {
     gray: null,
+    rgba: null,
     width: 0,
     height: 0,
     mode: "subpixel",
@@ -502,6 +533,8 @@
         svg: d.svg,
         paths: d.paths,
         segments: d.segments,
+        layerCount: d.layerCount,
+        quantizedColors: d.quantizedColors,
         componentCount: d.componentCount,
         threshold: d.threshold,
         stats: d.stats,
@@ -584,6 +617,7 @@
     ctx.drawImage(img, 0, 0, w, h);
 
     var px = ctx.getImageData(0, 0, w, h).data;
+    state.rgba = new Uint8ClampedArray(px);
     var gray = new Float32Array(w * h);
 
     // Every step is rounded to float32 so results match the NumPy reference
@@ -627,6 +661,9 @@
   }
 
   bindRange("thr", function (v) { return v.toFixed(2); });
+  bindRange("colorcount", function (v) { return String(v | 0); });
+  bindRange("colorarea", function (v) { return String(v | 0); });
+  bindRange("bgdist", function (v) { return String(v | 0); });
   bindRange("despeckle", function (v) { return String(v | 0); });
   bindRange("fillholes", function (v) { return String(v | 0); });
   bindRange("simplify", function (v) { return v.toFixed(2); });
@@ -640,6 +677,14 @@
 
   ["fg", "curves", "fill", "bg", "nobg", "scale", "precision"].forEach(function (id) {
     $(id).addEventListener("change", maybeRun);
+  });
+
+  $("colormode").addEventListener("change", function () {
+    var isColor = this.value === "logo-color";
+    $("colorCountField").style.display = isColor ? "block" : "none";
+    $("colorAreaField").style.display = isColor ? "block" : "none";
+    $("bgDistField").style.display = isColor ? "block" : "none";
+    maybeRun();
   });
 
   Array.prototype.forEach.call($("modeSeg").children, function (btn) {
@@ -678,6 +723,10 @@
   function options() {
     return {
       threshold: $("autothr").checked ? "auto" : parseFloat($("thr").value),
+      colorMode: $("colormode").value,
+      colorCount: parseInt($("colorcount").value, 10),
+      colorMinArea: parseInt($("colorarea").value, 10),
+      bgColorDistance: parseInt($("bgdist").value, 10),
       foreground: $("fg").value,
       traceMode: state.mode,
       despeckle: parseInt($("despeckle").value, 10),
@@ -709,9 +758,17 @@
 
     if (state.workerOk && state.worker) {
       var copy = new Float32Array(state.gray);
+      var rgbaCopy = state.rgba ? new Uint8ClampedArray(state.rgba) : null;
       state.worker.postMessage(
-        { type: "trace", gray: copy, width: state.width, height: state.height, options: opts },
-        [copy.buffer]
+        {
+          type: "trace",
+          gray: copy,
+          rgba: rgbaCopy,
+          width: state.width,
+          height: state.height,
+          options: opts
+        },
+        rgbaCopy ? [copy.buffer, rgbaCopy.buffer] : [copy.buffer]
       );
       return;
     }
@@ -719,7 +776,9 @@
     // Main-thread fallback (no Worker available, e.g. file:// in Chrome).
     setTimeout(function () {
       try {
-        var r = self.TracerCore.trace(state.gray, state.width, state.height, opts, setProgress);
+        var r = opts.colorMode === "logo-color"
+          ? self.TracerCore.traceColor(state.rgba, state.width, state.height, opts, setProgress)
+          : self.TracerCore.trace(state.gray, state.width, state.height, opts, setProgress);
         finish(r);
       } catch (err) {
         fail(err && err.message ? err.message : String(err));
@@ -761,8 +820,14 @@
 
     var bytes = new Blob([r.svg]).size;
     var s = r.stats;
+    var isColor = $("colormode").value === "logo-color";
+    var thresholdStat = Number.isFinite(r.threshold) ? r.threshold.toFixed(3) : "n/a";
+    var colorStats = isColor
+      ? stat("Layers", String(r.layerCount || 0)) + stat("Palette", String(r.quantizedColors || 0))
+      : "";
 
     $("stats").innerHTML =
+      colorStats +
       stat("Paths", r.paths) +
       stat("Curves", r.segments) +
       stat("Size", (bytes / 1024).toFixed(1) + " KB") +
@@ -770,7 +835,7 @@
       stat("F1", s.f1.toFixed(4), s.f1 >= 0.95) +
       stat("Precision", s.precision.toFixed(4)) +
       stat("Recall", s.recall.toFixed(4)) +
-      stat("Threshold", r.threshold.toFixed(3));
+      stat("Threshold", thresholdStat);
 
     if (state.pending) run();
   }
