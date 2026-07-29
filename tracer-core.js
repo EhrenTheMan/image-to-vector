@@ -1092,6 +1092,11 @@
   }
 
   function traceColor(rgba, width, height, options, onProgress) {
+    if (rgba instanceof ArrayBuffer) rgba = new Uint8ClampedArray(rgba);
+    if (!(rgba instanceof Uint8ClampedArray)) {
+      throw new Error("Color mode expects RGBA pixel data.");
+    }
+
     const opts = {};
     for (var k in DEFAULTS) opts[k] = DEFAULTS[k];
     for (var k2 in options || {}) if (options[k2] !== undefined) opts[k2] = options[k2];
