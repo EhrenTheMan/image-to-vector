@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image Vectorizer — browser edition</title>
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1c1f25;
+    --panel-2: #23272f;
+    --line: #313743;
+    --text: #e6e9ef;
+    --muted: #949cad;
+    --accent: #4da3ff;
+    --accent-dim: #2f6ea8;
+    --good: #48c78e;
+    --bad: #f05c5c;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+
+  header {
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .sub { color: var(--muted); font-size: 12px; }
+
+  main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    min-height: 0;
+  }
+
+  #sidebar {
+    border-right: 1px solid var(--line);
+    padding: 14px;
+    overflow-y: auto;
+    background: var(--panel);
+  }
+
+  #stage {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .group { margin-bottom: 18px; }
+
+  .group > h2 {
+    font-size: 11px;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 8px;
+    font-weight: 600;
+  }
+
+  #drop {
+    border: 1px dashed var(--line);
+    border-radius: 8px;
+    padding: 18px 12px;
+    text-align: center;
+    color: var(--muted);
+    cursor: pointer;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+
+  #drop:hover, #drop.hot {
+    border-color: var(--accent);
+    background: rgba(77, 163, 255, .07);
+    color: var(--text);
+  }
+
+  #drop strong { color: var(--text); display: block; margin-bottom: 3px; }
+  #drop small { font-size: 11px; }
+
+  .field { margin-bottom: 11px; }
+
+  .field label {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+
+  .field label .val {
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    font-size: 11px;
+  }
+
+  .field .hint {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 3px;
+  }
+
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+
+  select, input[type=text], input[type=number] {
+    width: 100%;
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font: inherit;
+    font-size: 13px;
+  }
+
+  input[type=color] {
+    width: 100%;
+    height: 30px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 2px;
+  }
+
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; min-width: 0; }
+
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+
+  .seg button {
+    flex: 1;
+    background: var(--panel-2);
+    color: var(--muted);
+    border: 0;
+    padding: 6px 4px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .seg button.on { background: var(--accent-dim); color: #fff; }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .check input { accent-color: var(--accent); }
+
+  button.primary {
+    width: 100%;
+    background: var(--accent);
+    color: #06121f;
+    border: 0;
+    border-radius: 7px;
+    padding: 10px;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  button.primary:disabled { background: var(--accent-dim); color: #b9cee2; cursor: default; }
+
+  button.ghost {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 8px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  button.ghost:disabled { opacity: .45; cursor: default; }
+  button.ghost:not(:disabled):hover { border-color: var(--accent); }
+
+  #bar {
+    height: 3px;
+    background: var(--panel-2);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-top: 10px;
+    display: none;
+  }
+
+  #bar.on { display: block; }
+  #bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .12s; }
+
+  #status { font-size: 11px; color: var(--muted); margin-top: 6px; min-height: 15px; }
+  #status.err { color: var(--bad); }
+
+  #tabs {
+    display: flex;
+    gap: 2px;
+    padding: 8px 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  #tabs button {
+    background: transparent;
+    color: var(--muted);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 7px 13px;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  #tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+
+  #views {
+    flex: 1;
+    position: relative;
+    overflow: auto;
+    background:
+      linear-gradient(45deg, #191c21 25%, transparent 25%, transparent 75%, #191c21 75%),
+      linear-gradient(45deg, #191c21 25%, #1e2229 25%, #1e2229 75%, #191c21 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 10px 10px;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+  }
+
+  .view { display: none; max-width: 100%; }
+  .view.on { display: block; }
+  .view canvas, .view svg { max-width: 100%; height: auto; display: block; box-shadow: 0 2px 24px rgba(0,0,0,.5); }
+
+  #empty { color: var(--muted); text-align: center; font-size: 13px; }
+
+  #stats {
+    border-top: 1px solid var(--line);
+    padding: 9px 14px;
+    display: flex;
+    gap: 22px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    background: var(--panel);
+    min-height: 38px;
+    align-items: center;
+  }
+
+  #stats .k { color: var(--muted); margin-right: 5px; }
+  #stats .v { font-variant-numeric: tabular-nums; font-weight: 600; }
+  #stats .v.good { color: var(--good); }
+
+  .legend { font-size: 11px; color: var(--muted); margin-top: 8px; text-align: center; }
+  .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; vertical-align: -1px; margin: 0 3px 0 10px; }
+
+  @media (max-width: 820px) {
+    main { grid-template-columns: 1fr; }
+    #sidebar { border-right: 0; border-bottom: 1px solid var(--line); max-height: 45vh; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Image Vectorizer</h1>
+  <span class="sub">Contour tracing &rarr; editable SVG. Runs entirely on your machine — nothing is uploaded.</span>
+</header>
+
+<main>
+  <aside id="sidebar">
+
+    <div class="group">
+      <h2>Source</h2>
+      <div id="drop">
+        <strong>Drop an image</strong>
+        <small>or click to browse &middot; PNG, JPEG, WebP, GIF</small>
+      </div>
+      <input type="file" id="file" accept="image/*" hidden>
+      <div class="hint" id="imginfo" style="font-size:11px;color:var(--muted);margin-top:7px;"></div>
+
+      <div class="field" style="margin-top:10px;">
+        <label for="maxdim">Working resolution</label>
+        <select id="maxdim">
+          <option value="0">Native (best quality)</option>
+          <option value="2048">Max 2048 px</option>
+          <option value="1024">Max 1024 px</option>
+          <option value="512">Max 512 px</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>Binarization</h2>
+
+      <div class="field">
+        <label for="fg">Foreground</label>
+        <select id="fg">
+          <option value="auto">Auto</option>
+          <option value="dark">Dark areas</option>
+          <option value="light">Light areas</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="check"><input type="checkbox" id="autothr" checked> Auto threshold (Otsu)</label>
+      </div>
+
+      <div class="field" id="thrField" style="display:none;">
+        <label for="thr">Threshold <span class="val" id="thrVal">0.50</span></label>
+        <input type="range" id="thr" min="0" max="1" step="0.01" value="0.5">
+      </div>
+
+      <div class="field">
+        <label for="despeckle">Despeckle <span class="val" id="despeckleVal">8</span></label>
+        <input type="range" id="despeckle" min="1" max="200" step="1" value="8">
+        <div class="hint">Discard shapes smaller than this many pixels.</div>
+      </div>
+
+      <div class="field">
+        <label for="fillholes">Fill holes <span class="val" id="fillholesVal">8</span></label>
+        <input type="range" id="fillholes" min="1" max="200" step="1" value="8">
+        <div class="hint">Close interior pinholes smaller than this.</div>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>Geometry</h2>
+
+      <div class="field">
+        <label>Trace mode</label>
+        <div class="seg" id="modeSeg">
+          <button data-mode="subpixel" class="on">Sub-pixel</button>
+          <button data-mode="pixel">Pixel</button>
+        </div>
+        <div class="hint" id="modeHint">Smooth iso-contours. Best for anti-aliased art.</div>
+      </div>
+
+      <div class="field">
+        <label for="simplify">Simplify <span class="val" id="simplifyVal">0.35</span></label>
+        <input type="range" id="simplify" min="0.05" max="2" step="0.05" value="0.35">
+        <div class="hint">Higher = fewer points, smaller file, less detail.</div>
+      </div>
+
+      <div class="field">
+        <label for="curveerr">Curve error <span class="val" id="curveerrVal">0.35</span></label>
+        <input type="range" id="curveerr" min="0.05" max="2" step="0.05" value="0.35">
+        <div class="hint">Max B&eacute;zier deviation, in pixels.</div>
+      </div>
+
+      <div class="field">
+        <label for="corner">Corner threshold <span class="val" id="cornerVal">55&deg;</span></label>
+        <input type="range" id="corner" min="10" max="120" step="1" value="55">
+        <div class="hint">Turns sharper than this stay sharp.</div>
+      </div>
+
+      <div class="field">
+        <label class="check"><input type="checkbox" id="curves" checked> Fit B&eacute;zier curves</label>
+        <div class="hint">Uncheck to emit straight polygons.</div>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>Output</h2>
+
+      <div class="row field">
+        <div>
+          <label for="fill">Fill</label>
+          <input type="color" id="fill" value="#000000">
+        </div>
+        <div>
+          <label for="bg">Background</label>
+          <input type="color" id="bg" value="#ffffff">
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="check"><input type="checkbox" id="nobg"> Transparent background</label>
+      </div>
+
+      <div class="row field">
+        <div>
+          <label for="scale">Scale</label>
+          <input type="number" id="scale" value="1" min="0.01" step="0.1">
+        </div>
+        <div>
+          <label for="precision">Decimals</label>
+          <input type="number" id="precision" value="2" min="0" max="6" step="1">
+        </div>
+      </div>
+    </div>
+
+    <button class="primary" id="run" disabled>Trace</button>
+
+    <div class="field" style="margin-top:8px;">
+      <label class="check"><input type="checkbox" id="auto" checked> Re-trace when settings change</label>
+    </div>
+
+    <div id="bar"><i></i></div>
+    <div id="status"></div>
+
+    <div class="row" style="margin-top:12px;">
+      <button class="ghost" id="download" disabled>Download SVG</button>
+      <button class="ghost" id="copy" disabled>Copy SVG</button>
+    </div>
+  </aside>
+
+  <section id="stage">
+    <div id="tabs">
+      <button data-view="vector" class="on">Vector</button>
+      <button data-view="source">Source</button>
+      <button data-view="binary">Binary target</button>
+      <button data-view="diff">Difference</button>
+    </div>
+
+    <div id="views">
+      <div id="empty">Load an image to begin.</div>
+      <div class="view" id="view-vector"><div id="svgHost"></div></div>
+      <div class="view" id="view-source"><canvas id="cvSource"></canvas></div>
+      <div class="view" id="view-binary"><canvas id="cvBinary"></canvas></div>
+      <div class="view" id="view-diff">
+        <canvas id="cvDiff"></canvas>
+        <div class="legend">
+          <span class="swatch" style="background:#f05c5c"></span>missed
+          <span class="swatch" style="background:#4da3ff"></span>extra
+          <span class="swatch" style="background:#6d7480"></span>match
+        </div>
+      </div>
+    </div>
+
+    <div id="stats"><span style="color:var(--muted)">No result yet.</span></div>
+  </section>
+</main>
+
+<script src="tracer-core.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  var state = {
+    gray: null,
+    width: 0,
+    height: 0,
+    mode: "subpixel",
+    svg: "",
+    busy: false,
+    pending: false,
+    worker: null,
+    workerOk: false
+  };
+
+  // ------------------------------------------------------------ worker setup
+
+  function initWorker() {
+    try {
+      var w = new Worker("tracer.worker.js");
+      w.onmessage = onWorkerMessage;
+      w.onerror = function (e) {
+        // Workers are blocked (typically when the page is opened via file://).
+        e.preventDefault();
+        state.workerOk = false;
+        state.worker = null;
+        try { w.terminate(); } catch (ignored) { /* already dead */ }
+        if (state.busy) {
+          state.busy = false;
+          run();
+        }
+      };
+      state.worker = w;
+      state.workerOk = true;
+    } catch (e) {
+      state.workerOk = false;
+      state.worker = null;
+    }
+  }
+
+  function onWorkerMessage(e) {
+    var d = e.data;
+    if (d.type === "progress") {
+      setProgress(d.stage, d.fraction);
+    } else if (d.type === "done") {
+      finish({
+        svg: d.svg,
+        paths: d.paths,
+        segments: d.segments,
+        componentCount: d.componentCount,
+        threshold: d.threshold,
+        stats: d.stats,
+        mask: new Uint8Array(d.mask),
+        rendered: new Uint8Array(d.rendered)
+      });
+    } else if (d.type === "error") {
+      fail(d.message);
+    }
+  }
+
+  // ------------------------------------------------------------ image input
+
+  var drop = $("drop");
+  var fileInput = $("file");
+
+  drop.addEventListener("click", function () { fileInput.click(); });
+  fileInput.addEventListener("change", function () {
+    if (fileInput.files && fileInput.files[0]) loadFile(fileInput.files[0]);
+  });
+
+  ["dragenter", "dragover"].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("hot"); });
+  });
+  ["dragleave", "drop"].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("hot"); });
+  });
+  drop.addEventListener("drop", function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) loadFile(f);
+  });
+
+  window.addEventListener("paste", function (e) {
+    var items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf("image") === 0) {
+        loadFile(items[i].getAsFile());
+        break;
+      }
+    }
+  });
+
+  function loadFile(file) {
+    if (!file || file.type.indexOf("image") !== 0) {
+      fail("That file is not an image.");
+      return;
+    }
+
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      ingest(img, file.name);
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      fail("Could not decode that image.");
+    };
+    img.src = url;
+  }
+
+  function ingest(img, name) {
+    var maxDim = parseInt($("maxdim").value, 10) || 0;
+    var w = img.naturalWidth;
+    var h = img.naturalHeight;
+
+    if (maxDim > 0 && Math.max(w, h) > maxDim) {
+      var k = maxDim / Math.max(w, h);
+      w = Math.max(1, Math.round(w * k));
+      h = Math.max(1, Math.round(h * k));
+    }
+
+    var cv = $("cvSource");
+    cv.width = w;
+    cv.height = h;
+    var ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+
+    var px = ctx.getImageData(0, 0, w, h).data;
+    var gray = new Float32Array(w * h);
+
+    // Every step is rounded to float32 so results match the NumPy reference
+    // implementation bit for bit, including the Otsu histogram bins.
+    var f = Math.fround;
+    var CR = f(0.299), CG = f(0.587), CB = f(0.114), C255 = f(255);
+
+    for (var i = 0, p = 0; i < gray.length; i++, p += 4) {
+      var lum = f(f(f(f(px[p] * CR) + f(px[p + 1] * CG)) + f(px[p + 2] * CB)) / C255);
+      gray[i] = f(lum * f(px[p + 3] / C255));
+    }
+
+    state.gray = gray;
+    state.width = w;
+    state.height = h;
+    state.sourceImage = img;
+    state.name = name;
+
+    $("imginfo").textContent = name + " \u2014 " + w + " x " + h + " px" +
+      (w !== img.naturalWidth ? " (scaled from " + img.naturalWidth + " x " + img.naturalHeight + ")" : "");
+    $("run").disabled = false;
+    $("empty").style.display = "none";
+
+    showView("vector");
+    run();
+  }
+
+  $("maxdim").addEventListener("change", function () {
+    if (state.sourceImage) ingest(state.sourceImage, state.name);
+  });
+
+  // --------------------------------------------------------------- controls
+
+  function bindRange(id, fmt) {
+    var el = $(id);
+    var out = $(id + "Val");
+    var update = function () { out.textContent = fmt(parseFloat(el.value)); };
+    el.addEventListener("input", update);
+    el.addEventListener("change", maybeRun);
+    update();
+  }
+
+  bindRange("thr", function (v) { return v.toFixed(2); });
+  bindRange("despeckle", function (v) { return String(v | 0); });
+  bindRange("fillholes", function (v) { return String(v | 0); });
+  bindRange("simplify", function (v) { return v.toFixed(2); });
+  bindRange("curveerr", function (v) { return v.toFixed(2); });
+  bindRange("corner", function (v) { return (v | 0) + "\u00B0"; });
+
+  $("autothr").addEventListener("change", function () {
+    $("thrField").style.display = this.checked ? "none" : "block";
+    maybeRun();
+  });
+
+  ["fg", "curves", "fill", "bg", "nobg", "scale", "precision"].forEach(function (id) {
+    $(id).addEventListener("change", maybeRun);
+  });
+
+  Array.prototype.forEach.call($("modeSeg").children, function (btn) {
+    btn.addEventListener("click", function () {
+      Array.prototype.forEach.call($("modeSeg").children, function (b) { b.classList.remove("on"); });
+      btn.classList.add("on");
+      state.mode = btn.dataset.mode;
+      $("modeHint").textContent = state.mode === "subpixel"
+        ? "Smooth iso-contours. Best for anti-aliased art."
+        : "Exact pixel boundaries. Jagged, larger files, pixel-perfect.";
+      maybeRun();
+    });
+  });
+
+  Array.prototype.forEach.call($("tabs").children, function (btn) {
+    btn.addEventListener("click", function () { showView(btn.dataset.view); });
+  });
+
+  function showView(name) {
+    Array.prototype.forEach.call($("tabs").children, function (b) {
+      b.classList.toggle("on", b.dataset.view === name);
+    });
+    ["vector", "source", "binary", "diff"].forEach(function (v) {
+      $("view-" + v).classList.toggle("on", v === name);
+    });
+  }
+
+  $("run").addEventListener("click", run);
+
+  function maybeRun() {
+    if ($("auto").checked && state.gray) run();
+  }
+
+  // ------------------------------------------------------------------ run
+
+  function options() {
+    return {
+      threshold: $("autothr").checked ? "auto" : parseFloat($("thr").value),
+      foreground: $("fg").value,
+      traceMode: state.mode,
+      despeckle: parseInt($("despeckle").value, 10),
+      fillHoles: parseInt($("fillholes").value, 10),
+      simplify: parseFloat($("simplify").value),
+      curveError: parseFloat($("curveerr").value),
+      cornerThreshold: parseFloat($("corner").value),
+      curves: $("curves").checked,
+      scale: parseFloat($("scale").value) || 1,
+      precision: Math.max(0, Math.min(6, parseInt($("precision").value, 10) || 0)),
+      fill: $("fill").value,
+      background: $("nobg").checked ? "none" : $("bg").value
+    };
+  }
+
+  function run() {
+    if (!state.gray) return;
+    if (state.busy) { state.pending = true; return; }
+
+    state.busy = true;
+    state.pending = false;
+    state.startedAt = performance.now();
+    $("run").disabled = true;
+    $("bar").classList.add("on");
+    $("status").classList.remove("err");
+    setProgress("Starting", 0.02);
+
+    var opts = options();
+
+    if (state.workerOk && state.worker) {
+      var copy = new Float32Array(state.gray);
+      state.worker.postMessage(
+        { type: "trace", gray: copy, width: state.width, height: state.height, options: opts },
+        [copy.buffer]
+      );
+      return;
+    }
+
+    // Main-thread fallback (no Worker available, e.g. file:// in Chrome).
+    setTimeout(function () {
+      try {
+        var r = self.TracerCore.trace(state.gray, state.width, state.height, opts, setProgress);
+        finish(r);
+      } catch (err) {
+        fail(err && err.message ? err.message : String(err));
+      }
+    }, 20);
+  }
+
+  function setProgress(stage, fraction) {
+    $("bar").firstChild.style.width = Math.round((fraction || 0) * 100) + "%";
+    $("status").textContent = stage + "\u2026";
+  }
+
+  function fail(message) {
+    state.busy = false;
+    state.pending = false;
+    $("run").disabled = !state.gray;
+    $("bar").classList.remove("on");
+    $("status").classList.add("err");
+    $("status").textContent = message;
+  }
+
+  function finish(r) {
+    state.busy = false;
+    $("run").disabled = false;
+    $("bar").classList.remove("on");
+    $("status").textContent = "Traced in " +
+      ((performance.now() - state.startedAt) / 1000).toFixed(1) + " s \u00B7 " +
+      (state.workerOk ? "background thread" : "main thread");
+
+    state.svg = r.svg;
+    $("download").disabled = false;
+    $("copy").disabled = false;
+
+    // Render the SVG with the browser's own renderer.
+    $("svgHost").innerHTML = r.svg.replace(/^<\?xml[^>]*\?>\s*/, "");
+
+    paintMask($("cvBinary"), r.mask, state.width, state.height);
+    paintDiff($("cvDiff"), r.mask, r.rendered, state.width, state.height);
+
+    var bytes = new Blob([r.svg]).size;
+    var s = r.stats;
+
+    $("stats").innerHTML =
+      stat("Paths", r.paths) +
+      stat("Curves", r.segments) +
+      stat("Size", (bytes / 1024).toFixed(1) + " KB") +
+      stat("IoU", s.iou.toFixed(4), s.iou >= 0.95) +
+      stat("F1", s.f1.toFixed(4), s.f1 >= 0.95) +
+      stat("Precision", s.precision.toFixed(4)) +
+      stat("Recall", s.recall.toFixed(4)) +
+      stat("Threshold", r.threshold.toFixed(3));
+
+    if (state.pending) run();
+  }
+
+  function stat(k, v, good) {
+    return '<span><span class="k">' + k + '</span><span class="v' + (good ? " good" : "") + '">' + v + "</span></span>";
+  }
+
+  function paintMask(cv, mask, w, h) {
+    cv.width = w;
+    cv.height = h;
+    var ctx = cv.getContext("2d");
+    var img = ctx.createImageData(w, h);
+    var d = img.data;
+    for (var i = 0, p = 0; i < mask.length; i++, p += 4) {
+      var v = mask[i] ? 0 : 255;
+      d[p] = d[p + 1] = d[p + 2] = v;
+      d[p + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function paintDiff(cv, mask, rendered, w, h) {
+    cv.width = w;
+    cv.height = h;
+    var ctx = cv.getContext("2d");
+    var img = ctx.createImageData(w, h);
+    var d = img.data;
+
+    for (var i = 0, p = 0; i < mask.length; i++, p += 4) {
+      var t = mask[i];
+      var r = rendered[i];
+      if (t && r) { d[p] = 109; d[p + 1] = 116; d[p + 2] = 128; }
+      else if (t && !r) { d[p] = 240; d[p + 1] = 92; d[p + 2] = 92; }
+      else if (!t && r) { d[p] = 77; d[p + 1] = 163; d[p + 2] = 255; }
+      else { d[p] = d[p + 1] = d[p + 2] = 255; }
+      d[p + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // ------------------------------------------------------------- downloads
+
+  $("download").addEventListener("click", function () {
+    var blob = new Blob([state.svg], { type: "image/svg+xml" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = (state.name || "traced").replace(/\.[^.]+$/, "") + ".svg";
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1000);
+  });
+
+  $("copy").addEventListener("click", function () {
+    var btn = this;
+    navigator.clipboard.writeText(state.svg).then(function () {
+      btn.textContent = "Copied";
+      setTimeout(function () { btn.textContent = "Copy SVG"; }, 1200);
+    }, function () {
+      fail("Clipboard access was blocked.");
+    });
+  });
+
+  initWorker();
+})();
+</script>
+</body>
+</html>
