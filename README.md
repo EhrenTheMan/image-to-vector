@@ -7,7 +7,7 @@ This program allows you to convert raster images (PNG, JPEG, WebP, GIF) into cle
 
 ## Live Demo
 
-> Go to https://vectorize-me.ilovemyhonda.fit to use in the browser.
+> Go to https://vectorize-it.ilovemyhonda.fit/ to use in the browser.
 
 ---
 
