@@ -45,6 +45,48 @@
   header h1 { font-size: 16px; margin: 0; font-weight: 600; }
   header .sub { color: var(--muted); font-size: 12px; }
 
+  #kofiSpot {
+    position: fixed;
+    top: 10px;
+    right: 12px;
+    z-index: 20;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(28, 31, 37, .92);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .25);
+  }
+
+  #kofiSpot.hidden { display: none; }
+
+  #kofiLink {
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  #kofiLink:hover {
+    color: var(--text);
+    text-decoration: underline;
+  }
+
+  #kofiDismiss {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font: inherit;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 2px;
+  }
+
+  #kofiDismiss:hover { color: var(--text); }
+
   main {
     flex: 1;
     display: grid;
@@ -274,10 +316,19 @@
   @media (max-width: 820px) {
     main { grid-template-columns: 1fr; }
     #sidebar { border-right: 0; border-bottom: 1px solid var(--line); max-height: 45vh; }
+    #kofiSpot {
+      top: 8px;
+      right: 8px;
+    }
   }
 </style>
 </head>
 <body>
+
+<div id="kofiSpot" aria-label="Support link">
+  <a id="kofiLink" href="https://ko-fi.com/ehrenl" target="_blank" rel="noopener noreferrer">Support on Ko-fi</a>
+  <button id="kofiDismiss" type="button" aria-label="Hide support link" title="Hide">×</button>
+</div>
 
 <header>
   <h1>Image Vectorizer</h1>
@@ -937,6 +988,30 @@
     });
   });
 
+  function initKofiSpot() {
+    var spot = $("kofiSpot");
+    var dismiss = $("kofiDismiss");
+    if (!spot || !dismiss) return;
+
+    try {
+      if (localStorage.getItem("kofiSpotHidden") === "1") {
+        spot.classList.add("hidden");
+      }
+    } catch (ignored) {
+      // Ignore storage errors and keep the chip visible.
+    }
+
+    dismiss.addEventListener("click", function () {
+      spot.classList.add("hidden");
+      try {
+        localStorage.setItem("kofiSpotHidden", "1");
+      } catch (ignored) {
+        // Ignore storage errors; hide still works for this session.
+      }
+    });
+  }
+
+  initKofiSpot();
   initWorker();
 })();
 </script>
